@@ -5,160 +5,199 @@
 
 <div style="font-family: 'Times New Roman', Times, serif; font-size: 12pt; text-align: left">
 
-## Inspect the data
+K-means helps us find countries with similar profiles. We choose how many groups to make (k). Each country goes to the group with the nearest centre. The centre is the group's average profile across the eight indicators, all on the same scale.
 
-### Check dimensions and missing values
+Other clustering methods include DBSCAN, HDBSCAN, spectral clustering and BIRCH.
 
+## 1. Import libraries and load the data
+
+### 1.1 Import the tools
 ```python
+# 1.1 Import the tools used in this notebook.
+import pandas as pd                  # Read and inspect the country table.
+import matplotlib.pyplot as plt      # Draw the elbow and country charts.
+import seaborn as sns                # Colour and mark the country groups.
+from sklearn.preprocessing import StandardScaler  # Put units on a common scale.
+from sklearn.cluster import KMeans                # Group similar countries.
+from sklearn.metrics import silhouette_score      # Compare how groups separate.
+```
+*Meaning:* `pandas` holds the table, `matplotlib` and `seaborn` draw charts, and scikit-learn scales the indicators, fits k-means and calculates the silhouette
+
+### 1.2 Load the CSV file
+```python
+# 1.2 Open the CSV from the same folder as this notebook.
+df = pd.read_csv("Countries.csv")
+```
+*Meaning:* Reads the [CSV file](https://github.com/artamonoff/ML-intro/blob/60ab7418e8d50ecead23b700636083bc5d7a05ea/datasets/Countries.csv) into `df`. Keep the file in the same folder as the notebook
+
+---
+
+## 2. Check the data
+
+### Check shape, types and missing values
+```python
+# 2 Check how many rows and columns the file contains.
 print(df.shape)
-print(df.isna().sum())
+print(df.dtypes)          # Check which columns contain numbers.
+print(df.isna().sum())    # Count missing values in each column.
+df.head(3)                # Display the first three countries.
 ```
-*Meaning:* Confirms the number of observations and locates missing values before you fit a model.
-
-### Select numerical features
-
-```python
-features = df.drop(columns=["name"])
-```
-*Meaning:* Use the numerical indicators that define similarity. Keep names or IDs in the original table so you can identify observations.
+*Meaning:* Check that one row represents one observation and the selected columns contain usable values
 
 ---
 
-## Standardise the features
+## 3. Prepare the indicators
 
-### Centre and scale each column
-
+### Put numerical columns on a common scale
 ```python
-from sklearn.preprocessing import StandardScaler
-
-scaler = StandardScaler()
-X_scaled = scaler.fit_transform(features)
+# 3 Keep country names in df for the results table.
+features = df.drop(columns=["Страны"])  # Use only the numerical indicators.
+# Put each indicator on a common scale before measuring distance.
+X_scaled = StandardScaler().fit_transform(features)
+print(X_scaled.shape)     # Rows are countries, columns are indicators.
 ```
-*Meaning:* Subtracts each feature’s mean and divides by its standard deviation. This reduces the influence of differences in measurement units on Euclidean distances. Check that the chosen features are relevant.
+*Meaning:* [StandardScaler](https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html) centres each numerical column at zero and divides it by its standard deviation. Keep the original table for display
 
 ---
 
-## Fit k-means
+## 4. Choose the number of clusters
 
-### Choose a number of clusters and fit the model
-
+### 4.1 Try a range of group counts
 ```python
-from sklearn.cluster import KMeans
-
-model = KMeans(n_clusters=3, init="random",
-               n_init=10, random_state=0)
-model.fit(X_scaled)
+# 4.1 Fit trial models on the same eight scaled indicators.
+rows = []
+for k in range(1, 9):          # Try 1 through 8. Python stops before 9.
+    trial = KMeans(
+        n_clusters=k,          # Number of groups in this trial.
+        init="random",         # Pick starting centres at random.
+        n_init=10,             # Try ten starts and keep the tightest fit.
+        random_state=0,        # Repeat the same starts on the next run.
+    )
+    trial.fit(X_scaled)
+    counts = pd.Series(trial.labels_).value_counts()
+    score = None               # One group has no other group to compare.
+    if k >= 2:
+        score = silhouette_score(X_scaled, trial.labels_)
+    rows.append({"k": k, "Inertia": trial.inertia_,
+                 "Silhouette": score, "Smallest group": counts.min()})
+comparison = pd.DataFrame(rows)
 ```
-*Meaning:* Fits three clusters. The settings fix the random starting sequence and use ten starts. The model retains the run with the smallest sum of squared distances to cluster centres.
+*Meaning:* Each row in `comparison` records one trial with [KMeans](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html). Compare inertia, silhouette and the size of the smallest group. One group supplies the starting point for inertia
 
-### Attach and count the labels
-
+### 4.2 Read the elbow plot
 ```python
-df_clusters = df.assign(Cluster=model.labels_.astype(str))
-sizes = df_clusters["Cluster"].value_counts().sort_index()
-print(sizes)
-```
-*Meaning:* Adds one label per row to a new table. Text labels tell plotting functions to treat clusters as categories. The numbers identify groups and carry no ranking.
-
----
-
-## Plot cluster labels
-
-### Colour and mark the groups on a scatter plot
-
-```python
-import matplotlib.pyplot as plt
-import seaborn as sns
-
-sns.scatterplot(data=df_clusters, x="indicator_a", y="indicator_b",
-                hue="Cluster", style="Cluster")
+# 4.2 Draw the elbow plot. Each dot is one trial model.
+plt.plot(comparison["k"], comparison["Inertia"],
+         marker="o")          # Mark each tested number of groups.
+plt.xticks(comparison["k"])   # Show every tested k on the horizontal axis.
+plt.ylim(bottom=0)            # Start the spread scale at zero.
+plt.xlabel("Number of groups (k)")
+plt.ylabel("Inertia (within-group spread)")
+plt.title("Where does the drop in spread slow down?")
+plt.tight_layout()            # Keep axis labels inside the figure.
 plt.show()
 ```
-*Meaning:* Shows the group assignment on two original axes. Name the axes and their units in the chart. The model can use more variables than the plot shows.
+*Meaning:* On the [elbow plot](https://ubc-cs.github.io/cpsc330-book/book/14_K-Means.html#the-elbow-method), look for the bend after which extra groups reduce the spread more slowly. A gradual bend can support more than one choice
+
+### 4.3 Compare the silhouette scores
+```python
+# 4.3 Keep choices with at least two groups and compare their results.
+choices = comparison[comparison["k"] >= 2]
+choices.round(3)              # Round the displayed values only.
+```
+*Meaning:* A higher average [silhouette](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.silhouette_score.html) means better separation on the same features. Check how many observations are in the smallest group
+
+### 4.4 Record your choice
+```python
+# 4.4 Enter your choice after reading the elbow and silhouette.
+chosen_k = 7                  # The worked example uses 7. You may choose 2 to 8.
+```
+*Meaning:* Write one sentence using the bend in the plot and a value from the table
 
 ---
 
-## Compare candidate partitions
+## 5. Fit the model
 
-### Calculate the average silhouette
-
+### 5.1 Assign a group to each observation
 ```python
-from sklearn.metrics import silhouette_score
-
-score = silhouette_score(X_scaled, model.labels_)
-print(round(score, 3))
+# 5.1 Fit the final model with the k chosen in Step 4.
+model = KMeans(
+    n_clusters=chosen_k,       # Use your chosen number of groups.
+    init="random",             # Pick starting centres as in the trials.
+    n_init=10,                 # Try the same ten starts.
+    random_state=0,            # Repeat the same sequence of starts.
+)
+labels = model.fit_predict(X_scaled)  # Get one group number per country.
 ```
-*Meaning:* Compares distances within a cluster with distances to its nearest alternative. A higher score supports better separation by this measure on the given features. A silhouette needs at least two distinct labels and fewer labels than observations.
+*Meaning:* Use the same scaled columns and settings as in the trials so the chosen row can be reproduced
 
-### Compare scores and sizes on the same inputs
-
+### 5.2 Display rows with the Cluster column
 ```python
-rows = []
-for k in [3, 4, 5]:
-    candidate = KMeans(n_clusters=k, init="random",
-                       n_init=10, random_state=0)
-    candidate.fit(X_scaled)
-    counts = pd.Series(candidate.labels_).value_counts().sort_index()
-    score = silhouette_score(X_scaled, candidate.labels_)
-    rows.append({"k": k, "Silhouette": round(score, 3),
-                 "Cluster sizes": counts.tolist()})
-print(pd.DataFrame(rows))
+# 5.2 Add the final labels to a copy of the original table.
+# The model kept df's row order. Attach the labels before sorting the rows.
+df_clusters = df.copy()
+df_clusters["Cluster"] = labels.astype(str)  # Treat numbers as group names.
+names = ["Норвегия", "Чили", "Аргентина"]    # Show three familiar countries.
+cols = ["Страны", "ИРЧП", "ВВП д/н", "Cluster"]
+df_clusters.loc[df_clusters["Страны"].isin(names), cols]
 ```
-*Meaning:* Varies only the number of groups. Read each score together with the sizes of its clusters. A small group warrants a check of its members.
+*Meaning:* The labels follow the model input row by row. Add them to the original table before sorting it or selecting rows for the preview
+
+### 5.3 Check group sizes
+```python
+# 5.3 Count every country, including those outside the preview.
+sizes = df_clusters["Cluster"].value_counts().sort_index()
+print(sizes)
+print("Total:", sizes.sum())
+```
+*Meaning:* All group sizes together should equal the number of observations
 
 ---
 
-## Profile the groups
+## 6. Plot and explain the result
 
-### Report medians in the original units
-
+### 6.1 Draw the two country charts
 ```python
-columns = ["indicator_a", "indicator_b"]
-medians = df_clusters.groupby("Cluster")[columns].median()
-print(medians.round(3))
+# 6.1 Draw the same countries before and after colouring.
+fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharex=True, sharey=True)
+# One row, two panels, 11 by 4 inches. Both panels share the same scales.
+x = "ИРЧП"                    # Horizontal axis uses the original HDI.
+y = "ВВП д/н"                 # Vertical axis uses original GDP per capita.
+sns.scatterplot(data=df_clusters, x=x, y=y, ax=axes[0])
+order = sorted(df_clusters["Cluster"].unique())  # Order the legend by label.
+sns.scatterplot(data=df_clusters, x=x, y=y, ax=axes[1],
+                hue="Cluster", style="Cluster",  # Give each group a colour and shape.
+                hue_order=order, style_order=order,   # Same label order for both.
+                palette="colorblind")                # Distinct group colours.
+axes[0].set_title("Before colouring")
+axes[1].set_title(f"After colouring: {chosen_k} groups")
+for ax in axes:
+    ax.set_xlabel("Human Development Index (HDI)")
+axes[0].set_ylabel("GDP per capita (dataset units)")
+plt.tight_layout()            # Leave room for labels on both panels.
+plt.show()
 ```
-*Meaning:* Describes each group using the original indicators. Use the same label column when you report sizes and medians.
+*Meaning:* The axes show two original indicators. In the [scatter plot](https://seaborn.pydata.org/generated/seaborn.scatterplot.html), colours and shapes show the groups formed using all selected indicators
 
-### Inspect selected observations
-
+### 6.2 Read the group profile
 ```python
-selected = df_clusters["name"].isin(["Observation A", "Observation B"])
-df_clusters.loc[selected, ["name", "indicator_a", "indicator_b", "Cluster"]]
+# 6.2 Describe a group using original units.
+groups = df_clusters.groupby("Cluster")    # One row in the summary per group.
+profile = groups[["ИРЧП", "Безработица (%)"]].median()
+profile["Countries"] = groups.size()
+profile.round(3)              # Display medians to at most three decimals.
 ```
-*Meaning:* Checks which labels were assigned to individual rows and what values are visible on the two plotted axes.
-
----
-
-## Optional comparison with Ward’s method
-
-### Use the same features and group count
-
-```python
-from sklearn.cluster import AgglomerativeClustering
-
-ward = AgglomerativeClustering(n_clusters=3, linkage="ward")
-ward_labels = ward.fit_predict(X_scaled)
-print(pd.crosstab(model.labels_, ward_labels))
-```
-*Meaning:* Compares membership under two procedures. Read the counts across rows and columns because each model names its groups independently.
+*Meaning:* For each group, read its size and its medians. A median is the middle value after sorting, or the average of the middle two
 
 ---
 
 ## Practical Tips
 
-1. Choose the features before you fit. Check their meaning, missing values and scales.
-2. Keep the original units for the plot and the description. Use the matrix supplied to the model for the silhouette.
-3. Keep the features and initialisation settings fixed when comparing candidate values of k.
-4. Inspect group sizes and profiles before choosing a partition. A chart with two axes can hide differences on the other indicators.
+1. **Run the cells in order.** Keep the CSV beside the notebook.
+2. **Use the same scaled table** for every trial and the final fit. Use the original units for the charts and medians.
+3. **Attach the labels before sorting.** After the labels are in the table, each label stays with its row.
+4. **To test another final choice**, change `chosen_k` in 4.4 and rerun Steps 5 and 6.
 
-Remember: A cluster describes similarity under a stated choice of features, scale and method. Report those choices alongside the result.
-
-## References
-
-- [StandardScaler](https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html)
-- [KMeans](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html)
-- [silhouette_score](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.silhouette_score.html)
-- [seaborn.scatterplot](https://seaborn.pydata.org/generated/seaborn.scatterplot.html)
-- [AgglomerativeClustering](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.AgglomerativeClustering.html)
+Remember: the elbow plot and the silhouette table help you choose the number of groups. The labels from the final fit connect your table, charts and group summary.
 
 </div>
